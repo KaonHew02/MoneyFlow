@@ -59,6 +59,26 @@ a Malaysian F&B receipt prints its own tax base and it is the subtotal: RM204.20
 of food + 10% service is taxed as "Taxable 204.20 / Tax 12.25", not 6% of 224.62.
 A cash bill can be rounded to the nearest 5 sen.
 
+### Before or after the charges
+
+Receipts do not agree on where the bill discount goes, so the bill says which.
+**Discount comes off** appears once there is both a discount and a charge:
+
+| | Service and SST are charged on | The discount comes off |
+|---|---|---|
+| **Before charges** (default) | the subtotal less the discount | the subtotal |
+| **After charges** | the full subtotal | the total, charges and all |
+
+A percentage comes out the same either way bar a rounded sen. A ringgit
+discount does not — RM10 off RM100 at 10% + 6%:
+
+    Before   (100 − 10) + 9.00 + 5.40    = RM104.40
+    After    100 + 10.00 + 6.00 − 10     = RM106.00
+
+The tally and the copied summary print the discount where the receipt does.
+A bill saved before the choice existed has no `discountAt`, which reads as
+before — the only way there was.
+
 Charges do not change who owes what *proportionally*; they scale every share
 by the same factor. They are still part of the bill, so they are part of what
 each person pays. The flat fees a delivery adds are the exception, and they
@@ -104,7 +124,7 @@ sits in the arithmetic is what decides who it moves:
 | | Comes off | Because |
 |---|---|---|
 | a dish's discount | that item, before the weights | it belongs to whoever ate it |
-| the bill's discount | the food, before service and SST | a receipt taxes the discounted subtotal |
+| the bill's discount | the food, before service and SST — or the total after them, when the receipt says so | most receipts tax the discounted subtotal; some do not |
 | the voucher | the order, after the fees | that is where the app takes it off, and "free delivery" has to be able to reach the delivery fee |
 
 Like the bill discount, the voucher scales every share by the same factor, so
