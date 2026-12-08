@@ -61,10 +61,20 @@ A cash bill can be rounded to the nearest 5 sen.
 
 The service charge is a percentage by default, with **RM** beside it for a
 receipt that prints only a ringgit figure. A flat charge is added as typed —
-the discount does not shrink it — and it divides by what each person ordered,
-the same as a percentage does. The presets are percentages, so picking one
-puts the unit back on %. A bill saved before the switch has no `serviceUnit`,
-which reads as a percentage — the only kind there was.
+the discount does not shrink it — and it **divides evenly** between everyone
+on the bill, the way a flat delivery fee does: it is not bigger because
+somebody ordered more. A percentage still divides by what each ordered. With
+the discount after the charges, the discount comes off the flat charge in
+proportion like everything else on the total. Each person's row names their
+piece of it, and the copied summary says it was divided evenly. The presets
+are percentages, so picking one puts the unit back on %. A bill saved before
+the switch has no `serviceUnit`, which reads as a percentage — the only kind
+there was.
+
+    Food  You 60 · JK 40      service RM5.20 flat      SST 6%
+
+    You   60 + 3.60 SST + 2.60 service = 66.20
+    JK    40 + 2.40 SST + 2.60 service = 45.00
 
 ### Before or after the charges
 
@@ -88,8 +98,8 @@ before — the only way there was.
 
 Charges do not change who owes what *proportionally*; they scale every share
 by the same factor. They are still part of the bill, so they are part of what
-each person pays. The flat fees a delivery adds are the exception, and they
-have a section of their own below.
+each person pays. A flat service charge and the flat fees a delivery adds are
+the exceptions: they divide evenly. The fees have a section of their own below.
 
 ## Delivered rather than sat down
 

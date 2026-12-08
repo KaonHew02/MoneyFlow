@@ -402,7 +402,7 @@
     }
 
     /** Matches the ?v= in index.html — bump the two together. */
-    var VERSION = '33';
+    var VERSION = '34';
 
     function apply() {
         var code = current;

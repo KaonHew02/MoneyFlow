@@ -1150,8 +1150,8 @@ function splitCompute(source) {
     const preDiscountSen = discountAfter ? 0 : discountOf(foodSen);
     const netSen      = foodSen - preDiscountSen;
     // A flat charge is what the receipt printed, whatever the discount did to
-    // the food under it. It rides on the shares like a percentage does — a
-    // receipt that prints only "Service 5.20" was still charging on the food.
+    // the food under it. It divides evenly, further down, rather than riding
+    // on the shares — see `serviceParts`.
     const serviceSen  = serviceFlat ? toSen(serviceTyped) : Math.round(netSen * serviceRate / 100);
     // SST is charged on the food, *not* on the service charge. Malaysian F&B
     // receipts print the tax base and it is the subtotal every time: a bill of
@@ -1199,8 +1199,22 @@ function splitCompute(source) {
     // reading the same to the sen rather than to the ringgit.
     const feeWeights = bill.feeSplit === 'order' ? weights : bill.people.map(() => 1);
     const feeParts   = allocateSen(feesSen, feeWeights);
-    const foodParts  = allocateSen(foodPoolSen, weights);
-    const spread = feesSen > 0 ? foodParts.map((sen, index) => sen + feeParts[index]) : weights;
+
+    // A flat service charge is the one part of the food pool that is not
+    // bigger because somebody ordered more, so it divides evenly between
+    // everyone on the bill, the way a flat delivery fee does. The rest of the
+    // pool — the food and its SST — still divides by what each person had.
+    // A discount taken off after the charges then comes off all of it in
+    // proportion, the service included, as it does on the receipt.
+    const evenServiceSen = serviceFlat ? serviceSen : 0;
+    const serviceParts   = allocateSen(evenServiceSen, bill.people.map(() => 1));
+    const foodWeights    = evenServiceSen > 0
+        ? allocateSen(chargedSen - evenServiceSen, weights).map((sen, index) => sen + serviceParts[index])
+        : weights;
+    const foodParts  = allocateSen(foodPoolSen, foodWeights);
+    const spread = feesSen > 0 || evenServiceSen > 0
+        ? foodParts.map((sen, index) => sen + feeParts[index])
+        : weights;
 
     const paysSen = allocateSen(grandSen, spread);
     const payer   = payerIndex(bill);
@@ -1307,7 +1321,7 @@ function splitCompute(source) {
 
     return {
         bill, weights, ownSen, sharedSen, sharedSplits, sharedParts, foodSen, discountSen, serviceSen, taxSen, grandSen,
-        serviceRate, serviceFlat, serviceTyped, taxRate, payer,
+        serviceRate, serviceFlat, serviceTyped, serviceParts, taxRate, payer,
         // Delivery: what was added on, what came off, and whose it was.
         deliverySen, platformSen, feesSen, feeParts, orderSen, voucherSen, voucherTyped,
         // What the menu said, and what came off it dish by dish. Both zero
@@ -1588,10 +1602,18 @@ function paintSplit(bill) {
         // nothing to do with what they ordered, so it is named rather than
         // left to look like a share of something they had.
         const feeShare = (bill.feeParts || [])[index] || 0;
+        // So is a flat service charge, which divides the same way.
+        const serviceShare = (bill.serviceParts || [])[index] || 0;
 
-        const detail = (lines ? lines + (lines === 1 ? ' item' : ' items') : 'Nothing ordered') +
-            sharedNote +
-            (feeShare > 0 ? ' + ' + money(fromSen(feeShare)) + ' of the fees' : '');
+        // Each piece in a span of its own, so each is translated on its own:
+        // run together as one line, "1 item + RM 2.60 of the fees" was read
+        // whole as "{0} of {1}" and came out in 中文 back to front.
+        const detail = [
+            lines ? lines + (lines === 1 ? ' item' : ' items') : 'Nothing ordered',
+            sharedNote,
+            serviceShare > 0 ? ' + ' + money(fromSen(serviceShare)) + ' of the service charge' : '',
+            feeShare > 0 ? ' + ' + money(fromSen(feeShare)) + ' of the fees' : '',
+        ].filter(Boolean).map((piece) => '<span>' + piece + '</span>').join('');
 
         // What they put down at the till, which is a different question from
         // what they owe — and with several people paying it is the only place
@@ -2132,7 +2154,12 @@ function splitSummaryFor(source) {
     lines.push('(' + parts.join(', ') + ')');
 
     // Whose the fees were is not something the shares above can be read back
-    // to, so a delivery says how they were divided.
+    // to, so a delivery says how they were divided. A flat service charge
+    // divides the same way, so it says so too.
+    if (bill.serviceFlat && bill.serviceSen > 0) {
+        lines.push('Service charge ' + money(fromSen(bill.serviceSen)) +
+            ' divided evenly between ' + b.people.length + '.');
+    }
     if (bill.feesSen > 0) {
         lines.push('Fees ' + money(fromSen(bill.feesSen)) + (b.feeSplit === 'order'
             ? ' divided by what each ordered.'
