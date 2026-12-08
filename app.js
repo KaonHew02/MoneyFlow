@@ -425,6 +425,9 @@ function newBill() {
         //          more handovers and no arithmetic anybody has to trust
         settleStyle: 'net',
         service: '0', tax: '0', discount: '', discountUnit: 'pct', round: false,
+        // 'pct' — a percentage of the food, the way most receipts print it
+        // 'rm'  — a flat ringgit figure, for a receipt that prints only that
+        serviceUnit: 'pct',
         // 'before' — off the subtotal, then service and SST on what is left
         // 'after'  — service and SST on the full subtotal, then off the total
         discountAt: 'before',
@@ -509,6 +512,7 @@ function readSplitState() {
     bill.round    = !!($('splitRound') || {}).checked;
     bill.itemDiscounts = !!($('splitItemOff') || {}).checked;
     bill.discountUnit = (($('splitDiscountUnit') || {}).dataset || {}).value === 'rm' ? 'rm' : 'pct';
+    bill.serviceUnit  = (($('splitServiceUnit')  || {}).dataset || {}).value === 'rm' ? 'rm' : 'pct';
     bill.discountAt   = (($('splitDiscountAt')   || {}).dataset || {}).value === 'after' ? 'after' : 'before';
     bill.offUnit      = (($('splitItemOffUnit')  || {}).dataset || {}).value === 'rm' ? 'rm' : 'pct';
 
@@ -1122,7 +1126,12 @@ function splitCompute(source) {
     // Shared items count towards the bill even before anyone is listed to carry them.
     const foodSen = ownSen.reduce((sum, v) => sum + v, 0) + sharedSen;
 
-    const serviceRate = Math.max(0, parseFloat(bill.service) || 0);
+    // A service charge is a percentage unless the bill says it is ringgit.
+    // `serviceRate` stays the percentage, and is nothing for a flat charge, so
+    // nothing downstream prints "10%" over a figure that was never one.
+    const serviceFlat  = bill.serviceUnit === 'rm';
+    const serviceTyped = Math.max(0, parseFloat(bill.service) || 0);
+    const serviceRate  = serviceFlat ? 0 : serviceTyped;
     const taxRate     = Math.max(0, parseFloat(bill.tax) || 0);
 
     // Where the bill discount sits is the receipt's call, and receipts differ.
@@ -1140,7 +1149,10 @@ function splitCompute(source) {
     // the whole subtotal when the discount waits for the end.
     const preDiscountSen = discountAfter ? 0 : discountOf(foodSen);
     const netSen      = foodSen - preDiscountSen;
-    const serviceSen  = Math.round(netSen * serviceRate / 100);
+    // A flat charge is what the receipt printed, whatever the discount did to
+    // the food under it. It rides on the shares like a percentage does — a
+    // receipt that prints only "Service 5.20" was still charging on the food.
+    const serviceSen  = serviceFlat ? toSen(serviceTyped) : Math.round(netSen * serviceRate / 100);
     // SST is charged on the food, *not* on the service charge. Malaysian F&B
     // receipts print the tax base and it is the subtotal every time: a bill of
     // RM204.20 + 10% service shows "Taxable 204.20 / Tax 12.25", not 6% of
@@ -1295,7 +1307,7 @@ function splitCompute(source) {
 
     return {
         bill, weights, ownSen, sharedSen, sharedSplits, sharedParts, foodSen, discountSen, serviceSen, taxSen, grandSen,
-        serviceRate, taxRate, payer,
+        serviceRate, serviceFlat, serviceTyped, taxRate, payer,
         // Delivery: what was added on, what came off, and whose it was.
         deliverySen, platformSen, feesSen, feeParts, orderSen, voucherSen, voucherTyped,
         // What the menu said, and what came off it dish by dish. Both zero
@@ -1333,7 +1345,9 @@ function syncChargePreset() {
     if (!seg) return;
     const service = num('splitService');
     const tax     = num('splitTax');
-    const match = Object.entries(CHARGE_PRESETS)
+    // The presets are percentages: RM10 of service is not "10%".
+    const flat    = service > 0 && draft().serviceUnit === 'rm';
+    const match = !flat && Object.entries(CHARGE_PRESETS)
         .find(([, preset]) => preset.service === service && preset.tax === tax);
     setSegment(seg, match ? match[0] : 'custom');
 }
@@ -1343,6 +1357,8 @@ function applyChargePreset(key) {
     if (!preset) return;
     if ($('splitService')) $('splitService').value = String(preset.service);
     if ($('splitTax'))     $('splitTax').value     = String(preset.tax);
+    // Every preset is a percentage, so picking one puts the unit back on %.
+    if ($('splitServiceUnit')) setSegment($('splitServiceUnit'), 'pct');
 }
 
 /** Which fields the chosen method actually needs on screen. */
@@ -1363,6 +1379,16 @@ function syncSplitForm() {
     const asPct = bill.discountUnit !== 'rm';
     if ($('splitDiscountBox')) $('splitDiscountBox').classList.toggle('is-suffix', asPct);
     set('splitDiscountAffix', asPct ? '%' : 'RM');
+
+    // Ringgit has no ceiling of 100 and goes in sen, not whole points.
+    const servicePct = bill.serviceUnit !== 'rm';
+    if ($('splitServiceBox')) $('splitServiceBox').classList.toggle('is-suffix', servicePct);
+    set('splitServiceAffix', servicePct ? '%' : 'RM');
+    const serviceInput = $('splitService');
+    if (serviceInput) {
+        if (servicePct) serviceInput.max = '100'; else serviceInput.removeAttribute('max');
+        serviceInput.step = servicePct ? '1' : '0.01';
+    }
 
     // Before or after the charges only means something once there is both a
     // discount and a charge for it to sit before or after.
@@ -1466,7 +1492,9 @@ function paintSplit(bill) {
     set('splitTallyService', money(fromSen(bill.serviceSen)));
     set('splitTallyTax', money(fromSen(bill.taxSen)));
     set('splitTallyTotal', money(fromSen(bill.grandSen)));
-    set('splitTallyServiceLabel', 'Service charge ' + pct(bill.serviceRate, 0));
+    set('splitTallyServiceLabel', bill.serviceFlat
+        ? 'Service charge'
+        : 'Service charge ' + pct(bill.serviceRate, bill.serviceRate % 1 ? 1 : 0));
     set('splitTallyTaxLabel', 'SST ' + pct(bill.taxRate, 0));
 
     set('splitTallyDelivery', money(fromSen(bill.deliverySen)));
@@ -1487,14 +1515,16 @@ function paintSplit(bill) {
     const showRow = (id, show) => { const row = $(id); if (row) row.hidden = !show; };
     showRow('splitRowItemOff', bill.itemOffSen > 0);
     showRow('splitRowDiscount', bill.discountSen > 0);
-    showRow('splitRowService', bill.serviceRate > 0);
+    showRow('splitRowService', bill.serviceTyped > 0);
     showRow('splitRowTax', bill.taxRate > 0);
     showRow('splitRowDelivery', bill.deliverySen > 0);
     showRow('splitRowPlatform', bill.platformSen > 0);
     showRow('splitRowVoucher', bill.voucherSen > 0);
 
     const chargeBits = [
-        bill.serviceRate ? 'service ' + pct(bill.serviceRate, 0) : '',
+        bill.serviceFlat
+            ? (bill.serviceSen ? 'service ' + money(fromSen(bill.serviceSen)) : '')
+            : (bill.serviceRate ? 'service ' + pct(bill.serviceRate, bill.serviceRate % 1 ? 1 : 0) : ''),
         bill.taxRate ? 'SST ' + pct(bill.taxRate, 0) : '',
         bill.discountSen ? '− ' + (b.discountUnit === 'pct'
             ? pct(bill.discountTyped, bill.discountTyped % 1 ? 1 : 0) : money(fromSen(bill.discountSen))) +
@@ -2040,7 +2070,8 @@ function splitSummaryFor(source) {
     const parts = ['ordered ' + money(fromSen(bill.foodSen))];
     const lessDiscount = 'less ' + money(fromSen(bill.discountSen)) + ' discount';
     if (bill.discountSen && !bill.discountLast) parts.push(lessDiscount);
-    if (bill.serviceSen)  parts.push('service ' + pct(bill.serviceRate, 0) + ' ' + money(fromSen(bill.serviceSen)));
+    if (bill.serviceSen)  parts.push('service ' + (bill.serviceFlat ? ''
+        : pct(bill.serviceRate, bill.serviceRate % 1 ? 1 : 0) + ' ') + money(fromSen(bill.serviceSen)));
     if (bill.taxSen)      parts.push('SST ' + pct(bill.taxRate, 0) + ' ' + money(fromSen(bill.taxSen)));
     if (bill.discountLast) parts.push(lessDiscount);
     if (bill.deliverySen) parts.push('delivery ' + money(fromSen(bill.deliverySen)));
@@ -2566,6 +2597,7 @@ function paintSplitForm() {
     if ($('splitMultiPay')) $('splitMultiPay').checked = !!bill.multiPay;
     if ($('splitSettleStyle')) setSegment($('splitSettleStyle'), bill.settleStyle);
     if ($('splitDiscountUnit')) setSegment($('splitDiscountUnit'), bill.discountUnit);
+    if ($('splitServiceUnit'))  setSegment($('splitServiceUnit'), bill.serviceUnit === 'rm' ? 'rm' : 'pct');
     if ($('splitDiscountAt'))   setSegment($('splitDiscountAt'), bill.discountAt);
     if ($('splitItemOffUnit'))  setSegment($('splitItemOffUnit'), bill.offUnit);
 
@@ -2995,6 +3027,9 @@ function loadSplit() {
                 // different set of debts than the one they ticked off.
                 settleStyle: b.settleStyle === 'till' ? 'till' : 'net',
                 service: String(b.service || '0'),
+                // Absent means the bill predates the ringgit option, and its
+                // service charge was the percentage it always was.
+                serviceUnit: b.serviceUnit === 'rm' ? 'rm' : 'pct',
                 tax: String(b.tax || '0'),
                 discount: String(b.discount || ''),
                 round: !!b.round,
@@ -14159,7 +14194,7 @@ function startApp() {
             setSegment(seg, btn.dataset.val);
             if (seg.id === 'splitCharges') { applyChargePreset(btn.dataset.val); renderSplit(); }
             if (seg.id === 'splitFilter') { splitState.filter = btn.dataset.val; saveSplit(); paintBills(); }
-            if (['splitDiscountUnit', 'splitDiscountAt', 'splitVoucherUnit', 'splitFeeSplit', 'splitSettleStyle']
+            if (['splitDiscountUnit', 'splitServiceUnit', 'splitDiscountAt', 'splitVoucherUnit', 'splitFeeSplit', 'splitSettleStyle']
                 .includes(seg.id)) onSplitFormEdit();
             // The unit lives in each dish row's affix, so the rows are rebuilt.
             if (seg.id === 'splitItemOffUnit') {

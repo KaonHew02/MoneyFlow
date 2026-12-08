@@ -59,6 +59,13 @@ a Malaysian F&B receipt prints its own tax base and it is the subtotal: RM204.20
 of food + 10% service is taxed as "Taxable 204.20 / Tax 12.25", not 6% of 224.62.
 A cash bill can be rounded to the nearest 5 sen.
 
+The service charge is a percentage by default, with **RM** beside it for a
+receipt that prints only a ringgit figure. A flat charge is added as typed —
+the discount does not shrink it — and it divides by what each person ordered,
+the same as a percentage does. The presets are percentages, so picking one
+puts the unit back on %. A bill saved before the switch has no `serviceUnit`,
+which reads as a percentage — the only kind there was.
+
 ### Before or after the charges
 
 Receipts do not agree on where the bill discount goes, so the bill says which.
