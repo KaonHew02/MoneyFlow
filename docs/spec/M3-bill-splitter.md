@@ -61,20 +61,34 @@ A cash bill can be rounded to the nearest 5 sen.
 
 The service charge is a percentage by default, with **RM** beside it for a
 receipt that prints only a ringgit figure. A flat charge is added as typed —
-the discount does not shrink it — and it **divides evenly** between everyone
-on the bill, the way a flat delivery fee does: it is not bigger because
-somebody ordered more. A percentage still divides by what each ordered. With
-the discount after the charges, the discount comes off the flat charge in
-proportion like everything else on the total. Each person's row names their
-piece of it, and the copied summary says it was divided evenly. The presets
-are percentages, so picking one puts the unit back on %. A bill saved before
-the switch has no `serviceUnit`, which reads as a percentage — the only kind
-there was.
+the discount does not shrink it. The presets are percentages, so picking one
+puts the unit back on %. A bill saved before the switch has no `serviceUnit`,
+which reads as a percentage — the only kind there was.
 
-    Food  You 60 · JK 40      service RM5.20 flat      SST 6%
+### How the charges divide
 
-    You   60 + 3.60 SST + 2.60 service = 66.20
-    JK    40 + 2.40 SST + 2.60 service = 45.00
+Most tables add the service charge and SST up and divide them by heads, so
+that is the default. **How the charges divide** appears once there is a
+charge:
+
+| | The service charge and SST |
+|---|---|
+| **Evenly** (default) | added up and divided between everyone on the bill |
+| **By what each ordered** | ride on each person's food, so whoever ordered more pays more of them |
+
+    Food  You 60 · JK 40      10% service + 6% SST = RM16.00
+
+    Evenly                You 60 + 8.00 = 68.00     JK 40 + 8.00 = 48.00
+    By what each ordered  You 60 + 9.60 = 69.60     JK 40 + 6.40 = 46.40
+
+The food itself always divides by what each person had, and a discount taken
+off before the charges comes off the food. A discount taken off after the
+charges comes off the whole total in proportion, the charges included, as it
+does on the receipt. Evenly, each person's row names their piece of the
+charges, and the copied summary says they were divided evenly.
+
+A bill saved before the choice existed has no `chargeSplit`, which reads as by
+what each ordered — the way its charges were divided when it was saved.
 
 ### Before or after the charges
 
@@ -96,10 +110,11 @@ The tally and the copied summary print the discount where the receipt does.
 A bill saved before the choice existed has no `discountAt`, which reads as
 before — the only way there was.
 
-Charges do not change who owes what *proportionally*; they scale every share
-by the same factor. They are still part of the bill, so they are part of what
-each person pays. A flat service charge and the flat fees a delivery adds are
-the exceptions: they divide evenly. The fees have a section of their own below.
+Charges divided by what each ordered do not change who owes what
+*proportionally*; they scale every share by the same factor. Divided evenly,
+they are a flat amount on every person, like the fees a delivery adds. Either
+way they are part of the bill, so they are part of what each person pays. The
+fees have a section of their own below.
 
 ## Delivered rather than sat down
 

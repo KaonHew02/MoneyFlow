@@ -428,6 +428,9 @@ function newBill() {
         // 'pct' — a percentage of the food, the way most receipts print it
         // 'rm'  — a flat ringgit figure, for a receipt that prints only that
         serviceUnit: 'pct',
+        // 'even'  — the service charge and SST added up and divided by heads
+        // 'order' — they ride on what each person ordered
+        chargeSplit: 'even',
         // 'before' — off the subtotal, then service and SST on what is left
         // 'after'  — service and SST on the full subtotal, then off the total
         discountAt: 'before',
@@ -513,6 +516,7 @@ function readSplitState() {
     bill.itemDiscounts = !!($('splitItemOff') || {}).checked;
     bill.discountUnit = (($('splitDiscountUnit') || {}).dataset || {}).value === 'rm' ? 'rm' : 'pct';
     bill.serviceUnit  = (($('splitServiceUnit')  || {}).dataset || {}).value === 'rm' ? 'rm' : 'pct';
+    bill.chargeSplit  = (($('splitChargeSplit')  || {}).dataset || {}).value === 'order' ? 'order' : 'even';
     bill.discountAt   = (($('splitDiscountAt')   || {}).dataset || {}).value === 'after' ? 'after' : 'before';
     bill.offUnit      = (($('splitItemOffUnit')  || {}).dataset || {}).value === 'rm' ? 'rm' : 'pct';
 
@@ -1150,8 +1154,7 @@ function splitCompute(source) {
     const preDiscountSen = discountAfter ? 0 : discountOf(foodSen);
     const netSen      = foodSen - preDiscountSen;
     // A flat charge is what the receipt printed, whatever the discount did to
-    // the food under it. It divides evenly, further down, rather than riding
-    // on the shares — see `serviceParts`.
+    // the food under it. How it divides is the bill's call — see `chargeParts`.
     const serviceSen  = serviceFlat ? toSen(serviceTyped) : Math.round(netSen * serviceRate / 100);
     // SST is charged on the food, *not* on the service charge. Malaysian F&B
     // receipts print the tax base and it is the subtotal every time: a bill of
@@ -1200,19 +1203,20 @@ function splitCompute(source) {
     const feeWeights = bill.feeSplit === 'order' ? weights : bill.people.map(() => 1);
     const feeParts   = allocateSen(feesSen, feeWeights);
 
-    // A flat service charge is the one part of the food pool that is not
-    // bigger because somebody ordered more, so it divides evenly between
-    // everyone on the bill, the way a flat delivery fee does. The rest of the
-    // pool — the food and its SST — still divides by what each person had.
-    // A discount taken off after the charges then comes off all of it in
-    // proportion, the service included, as it does on the receipt.
-    const evenServiceSen = serviceFlat ? serviceSen : 0;
-    const serviceParts   = allocateSen(evenServiceSen, bill.people.map(() => 1));
-    const foodWeights    = evenServiceSen > 0
-        ? allocateSen(chargedSen - evenServiceSen, weights).map((sen, index) => sen + serviceParts[index])
+    // Most tables add the service charge and SST up and divide them by heads,
+    // so that is how they divide unless the bill says they ride on what each
+    // person ordered. The food itself — less a discount taken off before the
+    // charges — still divides by what each person had. A discount taken off
+    // after the charges then comes off all of it in proportion, the charges
+    // included, as it does on the receipt.
+    const chargesEven   = bill.chargeSplit !== 'order';
+    const evenChargeSen = chargesEven ? serviceSen + taxSen : 0;
+    const chargeParts   = allocateSen(evenChargeSen, bill.people.map(() => 1));
+    const foodWeights   = evenChargeSen > 0
+        ? allocateSen(chargedSen - evenChargeSen, weights).map((sen, index) => sen + chargeParts[index])
         : weights;
     const foodParts  = allocateSen(foodPoolSen, foodWeights);
-    const spread = feesSen > 0 || evenServiceSen > 0
+    const spread = feesSen > 0 || evenChargeSen > 0
         ? foodParts.map((sen, index) => sen + feeParts[index])
         : weights;
 
@@ -1321,7 +1325,10 @@ function splitCompute(source) {
 
     return {
         bill, weights, ownSen, sharedSen, sharedSplits, sharedParts, foodSen, discountSen, serviceSen, taxSen, grandSen,
-        serviceRate, serviceFlat, serviceTyped, serviceParts, taxRate, payer,
+        serviceRate, serviceFlat, serviceTyped, taxRate, payer,
+        // The service charge and SST, when they divide by heads, and each
+        // person's piece of them. Zeros when they ride on the shares.
+        chargesEven, chargeParts,
         // Delivery: what was added on, what came off, and whose it was.
         deliverySen, platformSen, feesSen, feeParts, orderSen, voucherSen, voucherTyped,
         // What the menu said, and what came off it dish by dish. Both zero
@@ -1352,6 +1359,16 @@ function splitCompute(source) {
 }
 
 const billIsSettled = (bill) => splitCompute(bill).isSettled;
+
+/** What a computed bill's charges are called: the service charge, SST, or
+ *  both — at the start of a line, or in the middle of one. */
+function chargeNames(bill, inSentence) {
+    const service = bill.serviceSen > 0;
+    const tax     = bill.taxSen > 0;
+    if (service && tax) return inSentence ? 'the service charge and SST' : 'Service charge and SST';
+    if (service)        return inSentence ? 'the service charge' : 'Service charge';
+    return inSentence ? 'the SST' : 'SST';
+}
 
 /** Keep the preset buttons in step with the two percentage fields. */
 function syncChargePreset() {
@@ -1409,6 +1426,10 @@ function syncSplitForm() {
     if ($('splitDiscountAtField')) $('splitDiscountAtField').hidden =
         !((parseFloat(bill.discount) || 0) > 0
           && ((parseFloat(bill.service) || 0) > 0 || (parseFloat(bill.tax) || 0) > 0));
+
+    // How the charges divide only means something once there is a charge.
+    if ($('splitChargeSplitField')) $('splitChargeSplitField').hidden =
+        !((parseFloat(bill.service) || 0) > 0 || (parseFloat(bill.tax) || 0) > 0);
 
     // The fees and the voucher only exist on an order that was delivered.
     if ($('splitDeliveryCard')) $('splitDeliveryCard').hidden = !bill.delivery;
@@ -1545,6 +1566,7 @@ function paintSplit(bill) {
             (bill.discountLast ? ' off after charges' : ' off the bill') : '',
         bill.itemOffSen ? '− ' + money(fromSen(bill.itemOffSen)) + ' off dishes' : '',
         b.itemDiscounts && !bill.itemOffSen ? 'per-dish discounts on' : '',
+        !bill.chargesEven && bill.serviceSen + bill.taxSen > 0 ? 'charges by what each ordered' : '',
         bill.deliverySen ? 'delivery ' + money(fromSen(bill.deliverySen)) : '',
         bill.platformSen ? 'platform ' + money(fromSen(bill.platformSen)) : '',
         bill.voucherSen ? '− ' + money(fromSen(bill.voucherSen)) + ' voucher' : '',
@@ -1602,8 +1624,8 @@ function paintSplit(bill) {
         // nothing to do with what they ordered, so it is named rather than
         // left to look like a share of something they had.
         const feeShare = (bill.feeParts || [])[index] || 0;
-        // So is a flat service charge, which divides the same way.
-        const serviceShare = (bill.serviceParts || [])[index] || 0;
+        // So are the service charge and SST, when they divide by heads.
+        const chargeShare = (bill.chargeParts || [])[index] || 0;
 
         // Each piece in a span of its own, so each is translated on its own:
         // run together as one line, "1 item + RM 2.60 of the fees" was read
@@ -1611,7 +1633,7 @@ function paintSplit(bill) {
         const detail = [
             lines ? lines + (lines === 1 ? ' item' : ' items') : 'Nothing ordered',
             sharedNote,
-            serviceShare > 0 ? ' + ' + money(fromSen(serviceShare)) + ' of the service charge' : '',
+            chargeShare > 0 ? ' + ' + money(fromSen(chargeShare)) + ' of ' + chargeNames(bill, true) : '',
             feeShare > 0 ? ' + ' + money(fromSen(feeShare)) + ' of the fees' : '',
         ].filter(Boolean).map((piece) => '<span>' + piece + '</span>').join('');
 
@@ -2154,10 +2176,10 @@ function splitSummaryFor(source) {
     lines.push('(' + parts.join(', ') + ')');
 
     // Whose the fees were is not something the shares above can be read back
-    // to, so a delivery says how they were divided. A flat service charge
-    // divides the same way, so it says so too.
-    if (bill.serviceFlat && bill.serviceSen > 0) {
-        lines.push('Service charge ' + money(fromSen(bill.serviceSen)) +
+    // to, so a delivery says how they were divided. The service charge and
+    // SST say so too when they were divided by heads.
+    if (bill.chargesEven && bill.serviceSen + bill.taxSen > 0) {
+        lines.push(chargeNames(bill) + ' ' + money(fromSen(bill.serviceSen + bill.taxSen)) +
             ' divided evenly between ' + b.people.length + '.');
     }
     if (bill.feesSen > 0) {
@@ -2625,6 +2647,7 @@ function paintSplitForm() {
     if ($('splitSettleStyle')) setSegment($('splitSettleStyle'), bill.settleStyle);
     if ($('splitDiscountUnit')) setSegment($('splitDiscountUnit'), bill.discountUnit);
     if ($('splitServiceUnit'))  setSegment($('splitServiceUnit'), bill.serviceUnit === 'rm' ? 'rm' : 'pct');
+    if ($('splitChargeSplit'))  setSegment($('splitChargeSplit'), bill.chargeSplit === 'order' ? 'order' : 'even');
     if ($('splitDiscountAt'))   setSegment($('splitDiscountAt'), bill.discountAt);
     if ($('splitItemOffUnit'))  setSegment($('splitItemOffUnit'), bill.offUnit);
 
@@ -3057,6 +3080,10 @@ function loadSplit() {
                 // Absent means the bill predates the ringgit option, and its
                 // service charge was the percentage it always was.
                 serviceUnit: b.serviceUnit === 'rm' ? 'rm' : 'pct',
+                // Absent means the bill predates the choice, and its charges
+                // rode on what each person ordered — the way they always had.
+                // Reading it as even would move figures already handed over.
+                chargeSplit: b.chargeSplit === 'even' ? 'even' : 'order',
                 tax: String(b.tax || '0'),
                 discount: String(b.discount || ''),
                 round: !!b.round,
@@ -14221,7 +14248,7 @@ function startApp() {
             setSegment(seg, btn.dataset.val);
             if (seg.id === 'splitCharges') { applyChargePreset(btn.dataset.val); renderSplit(); }
             if (seg.id === 'splitFilter') { splitState.filter = btn.dataset.val; saveSplit(); paintBills(); }
-            if (['splitDiscountUnit', 'splitServiceUnit', 'splitDiscountAt', 'splitVoucherUnit', 'splitFeeSplit', 'splitSettleStyle']
+            if (['splitDiscountUnit', 'splitServiceUnit', 'splitChargeSplit', 'splitDiscountAt', 'splitVoucherUnit', 'splitFeeSplit', 'splitSettleStyle']
                 .includes(seg.id)) onSplitFormEdit();
             // The unit lives in each dish row's affix, so the rows are rebuilt.
             if (seg.id === 'splitItemOffUnit') {
